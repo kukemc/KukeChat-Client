@@ -133,6 +133,10 @@ X-Kuke-Bot-Key: <机器人Key>
 | `POST` | `/bot-api/conversations/{conversation_id}/files` | 发群文件（需群升级 Pro 及以上） |
 | `POST` | `/bot-api/conversations/{conversation_id}/files/uploads` | 大文件直传：开单拿预签名地址 |
 | `POST` | `/bot-api/conversations/{conversation_id}/files/uploads/{upload_id}/complete` | 大文件直传：传完确认并发出 |
+| `GET` | `/bot-api/conversations/{conversation_id}/files` | 群文件列表（可搜索、按上传者筛选） |
+| `GET` | `/bot-api/conversations/{conversation_id}/files/{file_id}` | 单个群文件的信息 |
+| `GET` | `/bot-api/conversations/{conversation_id}/files/{file_id}/download` | 下载群文件（用户发的也能读） |
+| `GET` | `/bot-api/conversations/{conversation_id}/files/{file_id}/link` | 5 分钟有效的直链（服务器开了直连时） |
 | `PATCH` | `/bot-api/conversations/{conversation_id}/members/{user_id}/mute` | 禁言或解除禁言（需管理员） |
 | `DELETE` | `/bot-api/conversations/{conversation_id}/members/{user_id}` | 把成员移出群聊（需管理员） |
 | `GET` | `/bot-api/conversations/{conversation_id}/join-requests` | 查看入群申请（需管理员） |
@@ -434,6 +438,32 @@ Content-Type: application/json
 ```
 
 响应和普通上传一样。服务器没开直传时开单返回 `409`，`code` 为 `direct_upload_unavailable`，改用普通上传即可；还没传完就 complete 返回 `409 upload_incomplete`；传上去的大小和开单时不一致返回 `422 upload_size_mismatch`。
+
+### 读取群文件（包括用户发的）
+
+用户在群里发文件后，消息的 `metadata.file.id` 就是文件 ID。机器人能读自己所在（且已启用）的群里的任何群文件：
+
+```http
+GET /bot-api/conversations/{conversation_id}/files/{file_id}/download
+Authorization: Bot <token>
+```
+
+- 直接返回文件内容（`application/octet-stream`）。服务器开了对象存储直连时会 `302` 跳到一个限时地址，**跟随跳转即可，跳转时不要再带 `Authorization` 头**（大多数 HTTP 库跨域名跳转时会自动去掉）。
+- 文件已过期返回 `410`，`code` 为 `file_expired`；文件不在这个群、或机器人没装在这个群 / 被停用：`404`。
+- 只想要一个能交给别人或别的程序下载的地址：`GET .../files/{file_id}/link`，返回 `{ "url", "expires_at" }`，5 分钟有效，不需要鉴权。服务器没开直连时返回 `409 direct_download_unavailable`，改用 `/download`。
+- `GET .../files/{file_id}` 返回文件信息（名称、大小、类型、上传者、过期时间），`GET .../files` 是群文件列表，参数和成员看群文件时一样（`q` 按文件名搜、`uploader_id` 按上传者筛、`limit` / `offset` 翻页、`folder_id` 看某个文件夹）。想找「某个用户最近发的文件」就用 `?uploader_id=<用户ID>`，结果按时间从新到旧。
+
+```python
+import requests
+
+BASE = "https://chat-api.kuke.ink/api/v1"
+HEADERS = {"Authorization": "Bot <token>"}
+
+def read_text_file(conversation_id: int, file_id: int) -> str:
+    response = requests.get(f"{BASE}/bot-api/conversations/{conversation_id}/files/{file_id}/download", headers=HEADERS, timeout=60)
+    response.raise_for_status()  # requests 跨域名跳转时会自动去掉 Authorization
+    return response.content.decode("utf-8")
+```
 
 ## 群管理
 
